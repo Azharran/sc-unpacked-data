@@ -1,0 +1,128 @@
+diff --git a/src/DocumentTypes/InventoryContainer.php b/src/DocumentTypes/InventoryContainer.php
+index a8958aa..fc21ebc 100644
+--- a/src/DocumentTypes/InventoryContainer.php
++++ b/src/DocumentTypes/InventoryContainer.php
+@@ -130,9 +130,9 @@ final class InventoryContainer extends RootDocument
+         /** @var Element|null $capacity */
+         $capacity = $this->get('inventoryType/InventoryClosedContainerType/capacity');
+ 
+-        return $capacity->get('SStandardCargoUnit@standardCargoUnits') ??
+-            $capacity->get('SCentiCargoUnit@centiSCU') ??
+-            $capacity->get('SMicroCargoUnit@microSCU');
++        return $capacity?->get('SStandardCargoUnit@standardCargoUnits') ??
++            $capacity?->get('SCentiCargoUnit@centiSCU') ??
++            $capacity?->get('SMicroCargoUnit@microSCU');
+     }
+ 
+     /**
+diff --git a/src/Formats/ScUnpacked/Contract.php b/src/Formats/ScUnpacked/Contract.php
+index 20107b0..c18f5e6 100644
+--- a/src/Formats/ScUnpacked/Contract.php
++++ b/src/Formats/ScUnpacked/Contract.php
+@@ -1476,6 +1476,7 @@ final class Contract extends BaseFormat
+ 
+             $amount = null;
+             $tier = null;
++            $difficulty = null;
+ 
+             if ($rep['reward'] !== null) {
+                 $rewardRecord = $lookup->getReputationRewardByReference($rep['reward']);
+@@ -1483,6 +1484,10 @@ final class Contract extends BaseFormat
+                 if ($rewardRecord !== null) {
+                     $amount = $rewardRecord->getIntValue('@reputationAmount');
+                     $tier = $rewardRecord->getStringValue('@editorName');
++                    // LYRA : le niveau n'est écrit que dans le nom du fichier.
++                    if (preg_match('~(?:faction|guild)repreward_([a-z]+)\.xml$~', $rewardRecord->getPath(), $m)) {
++                        $difficulty = $m[1];
++                    }
+                 }
+             }
+ 
+@@ -1490,6 +1495,7 @@ final class Contract extends BaseFormat
+                 ...$resolved,
+                 'amount' => $amount,
+                 'tier' => $tier,
++                'difficulty' => $difficulty,
+                 'outcome' => $rep['outcome'],
+             ], static fn ($v) => $v !== null);
+ 
+diff --git a/src/Formats/ScUnpacked/Loadout.php b/src/Formats/ScUnpacked/Loadout.php
+index 7b9efd4..1083813 100644
+--- a/src/Formats/ScUnpacked/Loadout.php
++++ b/src/Formats/ScUnpacked/Loadout.php
+@@ -36,7 +36,7 @@ final class Loadout extends BaseFormat
+ 
+         $entity = $entry->getInstalledItem();
+ 
+-        if ($entity instanceof EntityClassDefinition) {
++        if ($entity instanceof EntityClassDefinition && $entity->getAttachDef() !== null) { // LYRA : 4.10.2
+             $loadout['InstalledItem'] = new Item($entity)->toArray();
+         }
+ 
+diff --git a/src/Services/FoundryLookupService.php b/src/Services/FoundryLookupService.php
+index b1966d5..ecb7588 100644
+--- a/src/Services/FoundryLookupService.php
++++ b/src/Services/FoundryLookupService.php
+@@ -374,7 +374,12 @@ final class FoundryLookupService extends BaseService
+ 
+     public function getReputationRewardByReference(?string $uuid): ?FoundryRecord
+     {
+-        return $this->getByReference($uuid, ['/records/reputation/rewards/missionrewards_reputation/']);
++        // LYRA : la 5.0 range les montants par difficulté dans deux dossiers de plus.
++        return $this->getByReference($uuid, [
++            '/records/reputation/rewards/missionrewards_reputation/',
++            '/records/reputation/rewards/factionreprewardvalues/',
++            '/records/reputation/rewards/guildreprewardvalues/',
++        ]);
+     }
+ 
+     public function getContractTemplateByReference(?string $uuid): ?FoundryRecord
+diff --git a/src/Services/ItemClassifierService.php b/src/Services/ItemClassifierService.php
+index edadcae..5fc2adc 100644
+--- a/src/Services/ItemClassifierService.php
++++ b/src/Services/ItemClassifierService.php
+@@ -478,7 +478,12 @@ final class ItemClassifierService
+         if (strcasecmp((string) $type, 'WeaponAttachment') === 0 && strcasecmp((string) $subType, 'Barrel') === 0) {
+             $isShipPath = self::pathMatch($entity, 'ships/') ? 'ship' : 'nonship';
+ 
+-            return $base.'|'.$isShipPath;
++            // LYRA : le classement dépend aussi du tag FPS_Barrel. Sans lui dans la
++            // clé, le premier canon rencontré (sans tag) figeait « non classé »
++            // pour tous les autres, qui sortaient de fps-items.json.
++            $hasFpsTag = self::tagMatch($entity, 'FPS_Barrel') ? 'fps' : 'nofps';
++
++            return $base.'|'.$isShipPath.'|'.$hasFpsTag;
+         }
+ 
+         if (strcasecmp((string) $type, 'DockingCollar') === 0 && strcasecmp((string) $subType, 'UNDEFINED') === 0) {
+diff --git a/src/Services/Vehicle/LoadoutBuilder.php b/src/Services/Vehicle/LoadoutBuilder.php
+index 618e0f4..9e9aaae 100644
+--- a/src/Services/Vehicle/LoadoutBuilder.php
++++ b/src/Services/Vehicle/LoadoutBuilder.php
+@@ -92,6 +92,12 @@ final class LoadoutBuilder
+ 
+         $entity = $this->resolveItem($entry['classReference'], $entry['className']);
+ 
++        // LYRA : depuis la 4.10.2, un loadout peut référencer une entité sans
++        // AttachDef (pas un item). La formater plantait tout l'export.
++        if ($entity !== null && $entity->getAttachDef() === null) {
++            $entity = null;
++        }
++
+         if ($entity !== null) {
+             // Check for circular reference
+             $itemKey = $entity->getUuid() ?: $entity->getClassName();
+diff --git a/src/Services/Vehicle/StandardisedPartBuilder.php b/src/Services/Vehicle/StandardisedPartBuilder.php
+index ef0cae3..17d4403 100644
+--- a/src/Services/Vehicle/StandardisedPartBuilder.php
++++ b/src/Services/Vehicle/StandardisedPartBuilder.php
+@@ -312,7 +312,8 @@ final class StandardisedPartBuilder
+             $loadoutEntry['className'] ?? null
+         );
+ 
+-        if ($entity === null) {
++        // LYRA : entité sans AttachDef (4.10.2) = pas un item, cf. LoadoutBuilder.
++        if ($entity === null || $entity->getAttachDef() === null) {
+             return null;
+         }
+ 

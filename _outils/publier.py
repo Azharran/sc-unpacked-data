@@ -24,7 +24,7 @@ OUTILS = RACINE / "outils"
 # de la façon dont l'export est fabriqué.
 A_JOINDRE = [RACINE / "extraire.py", RACINE / "publier.py", RACINE / "EXTRAIRE_DONNEES_JEU.bat",
              RACINE / "PUBLIER.bat", OUTILS / "comparer.py", OUTILS / "Dockerfile.lyra",
-             OUTILS / "lyra-4.10.2.patch"]
+             OUTILS / "lyra-4.10.2.patch", OUTILS / "lyra-5.0.patch"]
 
 
 def git(*args, capture=False):

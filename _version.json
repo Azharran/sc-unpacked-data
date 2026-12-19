@@ -1,10 +1,10 @@
 {
  "jeu": {
-  "branche": "sc-alpha-4.10.0",
-  "version": "4.10.200.58746",
-  "changelist": "13165946",
-  "patch": "4.10.3"
+  "branche": "sc-alpha-5.0.0",
+  "version": "5.0.205.33738",
+  "changelist": "13468618",
+  "patch": "5.0"
  },
- "genere_le": "2026-11-12 19:22:53",
+ "genere_le": "2026-12-19 09:43:38",
  "outil": "unp4k + unforge (fork StarCitizenWiki) + ScDataDumper (octfx) + correctifs LYRA"
 }
